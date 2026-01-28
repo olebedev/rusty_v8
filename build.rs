@@ -210,6 +210,13 @@ fn build_v8(is_asan: bool) {
     "v8_enable_pointer_compression={}",
     env::var("CARGO_FEATURE_V8_ENABLE_POINTER_COMPRESSION").is_ok()
   ));
+
+  // Use the shared-library-friendly TLS model when embedding the monolithic
+  // build into cdylibs on Linux.
+  if target_os == "linux" {
+    gn_args.push("v8_monolithic=true".to_string());
+    gn_args.push("v8_monolithic_for_shared_library=true".to_string());
+  }
   // Fix GN's host_cpu detection when using x86_64 bins on Apple Silicon
   if cfg!(target_os = "macos") && cfg!(target_arch = "aarch64") {
     gn_args.push("host_cpu=\"arm64\"".to_string());
