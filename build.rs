@@ -18,6 +18,10 @@ use std::process::Command;
 use std::process::Stdio;
 use which::which;
 
+const DEFAULT_RELEASE_BASE: &str =
+  "https://github.com/olebedev/rusty_v8/releases/download";
+const DEFAULT_RELEASE_TAG: &str = "ci-artifact-2026-01-28";
+
 fn main() {
   println!("cargo:rerun-if-changed=.gn");
   println!("cargo:rerun-if-changed=BUILD.gn");
@@ -445,15 +449,15 @@ fn static_lib_url() -> String {
   if let Ok(custom_archive) = env::var("RUSTY_V8_ARCHIVE") {
     return custom_archive;
   }
-  let default_base = "https://github.com/denoland/rusty_v8/releases/download";
-  let base =
-    env::var("RUSTY_V8_MIRROR").unwrap_or_else(|_| default_base.into());
-  let version = env::var("CARGO_PKG_VERSION").unwrap();
+  let (base, tag) = match env::var("RUSTY_V8_MIRROR") {
+    Ok(mirror) => (mirror, format!("v{}", env::var("CARGO_PKG_VERSION").unwrap())),
+    Err(_) => (DEFAULT_RELEASE_BASE.to_string(), DEFAULT_RELEASE_TAG.to_string()),
+  };
   let target = env::var("TARGET").unwrap();
   let profile = prebuilt_profile();
   let features = prebuilt_features_suffix();
   format!(
-    "{base}/v{version}/{}.gz",
+    "{base}/{tag}/{}.gz",
     static_lib_name(&format!("{features}_{profile}_{target}")),
   )
 }
@@ -721,11 +725,12 @@ fn print_prebuilt_src_binding_path() {
 
   let src_binding_path = get_dirs().root.join("gen").join(name.clone());
 
-  if let Ok(base) = env::var("RUSTY_V8_MIRROR") {
-    let version = env::var("CARGO_PKG_VERSION").unwrap();
-    let url = format!("{base}/v{version}/{name}");
-    download_file(&url, &src_binding_path);
-  }
+  let (base, tag) = match env::var("RUSTY_V8_MIRROR") {
+    Ok(mirror) => (mirror, format!("v{}", env::var("CARGO_PKG_VERSION").unwrap())),
+    Err(_) => (DEFAULT_RELEASE_BASE.to_string(), DEFAULT_RELEASE_TAG.to_string()),
+  };
+  let url = format!("{base}/{tag}/{name}");
+  download_file(&url, &src_binding_path);
 
   println!(
     "cargo:rustc-env=RUSTY_V8_SRC_BINDING_PATH={}",
