@@ -1,0 +1,129 @@
+name: prebuilt aarch64 Linux
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release to upload the prebuilt artifacts to
+        default: ci-artifact-2026-01-28
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: release aarch64-unknown-linux-gnu
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    env:
+      V8_FROM_SOURCE: true
+      RUSTFLAGS: -D warnings
+      TARGET: aarch64-unknown-linux-gnu
+      VARIANT: release
+      LIB_NAME: librusty_v8
+      LIB_EXT: a
+
+    steps:
+      - name: Configure git
+        run: git config --global core.symlinks true
+
+      - name: Clone repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
+          submodules: recursive
+
+      - name: Install Rust
+        uses: dsherret/rust-toolchain-file@v1
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: 3.11.x
+          architecture: x64
+
+      - name: Install cross compilation toolchain
+        run: |
+          rustup target add "$TARGET"
+
+          sudo apt-get update
+          sudo apt-get install -yq --no-install-suggests --no-install-recommends \
+            binfmt-support g++-10-aarch64-linux-gnu g++-10-multilib \
+            gcc-10-aarch64-linux-gnu libc6-arm64-cross qemu qemu-user \
+            qemu-user-binfmt
+
+          sudo ln -sf /usr/aarch64-linux-gnu/lib/ld-linux-aarch64.so.1 \
+            /lib/ld-linux-aarch64.so.1
+
+          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/aarch64-linux-gnu-gcc-10" >> "$GITHUB_ENV"
+          echo "QEMU_LD_PREFIX=/usr/aarch64-linux-gnu" >> "$GITHUB_ENV"
+
+      - name: Write git_submodule_status.txt
+        run: git submodule status --recursive > git_submodule_status.txt
+
+      - name: Cache
+        uses: actions/cache@v4
+        with:
+          path: |-
+            target/sccache
+            target/*/.*
+            target/*/build
+            target/*/deps
+          key: prebuilt-${{ env.TARGET }}-${{ hashFiles('Cargo.lock', 'build.rs', 'git_submodule_status.txt') }}
+          restore-keys: prebuilt-${{ env.TARGET }}-
+
+      - name: Install and start sccache
+        shell: pwsh
+        env:
+          SCCACHE_DIR: ${{ github.workspace }}/target/sccache
+          SCCACHE_CACHE_SIZE: 256M
+          SCCACHE_IDLE_TIMEOUT: 0
+        run: |
+          $version = "v0.8.2"
+          $platform = "aarch64-unknown-linux-musl"
+          $basename = "sccache-$version-$platform"
+          $url = "https://github.com/mozilla/sccache/releases/download/$version/$basename.tar.gz"
+          cd ~
+          curl -LO $url
+          tar -xzvf "$basename.tar.gz"
+          . $basename/sccache --start-server
+          echo "$(pwd)/$basename" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Install Clang
+        run: |
+          echo "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy-19 main" | sudo dd of=/etc/apt/sources.list.d/llvm-toolchain-jammy-19.list
+          curl https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor | sudo dd of=/etc/apt/trusted.gpg.d/llvm-snapshot.gpg
+          sudo apt-get update
+          sudo apt-get -qq remove 'clang-*'
+          sudo apt-get install lld-19 clang-19 clang-tools-19 -y
+
+      - name: Build prebuilt library
+        env:
+          SCCACHE_IDLE_TIMEOUT: 0
+        run: cargo build --release --locked --target "$TARGET"
+
+      - name: Prepare artifacts
+        run: |
+          archive="${LIB_NAME}_${VARIANT}_${TARGET}.${LIB_EXT}.gz"
+          binding="src_binding_${VARIANT}_${TARGET}.rs"
+          gzip -9c "target/${TARGET}/${VARIANT}/gn_out/obj/${LIB_NAME}.${LIB_EXT}" > "target/${archive}"
+          cp "target/${TARGET}/${VARIANT}/gn_out/src_binding.rs" "target/${binding}"
+          ls -lh "target/${archive}" "target/${binding}"
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: prebuilt-release-aarch64-unknown-linux-gnu
+          path: |
+            target/librusty_v8_release_aarch64-unknown-linux-gnu.a.gz
+            target/src_binding_release_aarch64-unknown-linux-gnu.rs
+
+      - name: Upload release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag }}
+          files: |
+            target/librusty_v8_release_aarch64-unknown-linux-gnu.a.gz
+            target/src_binding_release_aarch64-unknown-linux-gnu.rs
